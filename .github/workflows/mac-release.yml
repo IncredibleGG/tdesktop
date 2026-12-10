@@ -27,6 +27,11 @@ jobs:
     # and may come close to the six hour job limit. If it times out, run once
     # with only_cache set to fill the library cache, then run again to build.
     #
+    # 7.5: the cache is restored and saved explicitly, as upstream's
+    # canary.yml does, and the save runs right after the prune - before the
+    # application build - so a run that fails or times out later no longer
+    # throws the library build away with it.
+    #
     # 7.4: pinned to the macOS 26 image, not macos-latest. GitHub moves
     # macos-latest (and the default Xcode on an image) on its own schedule,
     # and a newer Xcode means a newer SDK, which can no longer target the
@@ -161,6 +166,22 @@ jobs:
           sudo rm -rf ~/Library/Developer/Xcode/iOS\ DeviceSupport || true
           echo "--- after ---"; df -h /
 
+      - name: Read the Qt version.
+        # 7.5: the cache below is keyed on it. Upstream 7.5.0 moved from
+        # Qt 6.11.2 to 6.12.1, and Qt lives in the same cache entry as every
+        # other library here - restoring the previous tree would put a whole
+        # stale Qt (sources and both halves) back next to the new one, on a
+        # runner that starts with little disk to spare. qt_version.py is
+        # what prepare.py and CMake both read the version from.
+        run: |
+          QT_VERSION=$(sed -n "s/.*os\.environ\['QT'\] = '\([^']*\)'.*/\1/p" "$REPO_NAME/Telegram/build/qt_version.py" | sort -u | paste -s -d + -)
+          if [ -z "$QT_VERSION" ]; then
+            echo "::error::Could not read the Qt version out of Telegram/build/qt_version.py."
+            exit 1
+          fi
+          echo "Qt $QT_VERSION"
+          echo "QT_VERSION=$QT_VERSION" >> $GITHUB_ENV
+
       - name: Libraries cache.
         id: cache-libs
         # A key of its own, never mac.yml's. That cache was filled with
@@ -171,7 +192,12 @@ jobs:
         # The prefix also deliberately does not start with "macOS-libs-", which
         # is mac.yml's restore-keys prefix - otherwise the Debug workflow would
         # start restoring this cache and rebuild half of it on every push.
-        uses: actions/cache@v6
+        #
+        # 7.5: restore only - "Save Libraries cache." below saves it, with the
+        # same path list. v2 and the Qt version in both the key and the
+        # restore prefix, so only a tree built against this Qt is ever
+        # restored.
+        uses: actions/cache/restore@v6
         with:
           path: |
             Libraries
@@ -182,8 +208,8 @@ jobs:
           # toolchain picked above, as upstream's canary.yml does - prepare.py
           # rebuilds a stage whose inputs changed either way, this only stops a
           # stale tree from being saved under a key that claims otherwise.
-          key: ${{ runner.OS }}-release-libs-v1-${{ env.MACOS_TOOLCHAIN_KEY }}-${{ hashFiles(format('{0}/Telegram/build/prepare/**', env.REPO_NAME), format('{0}/Telegram/build/qt_version.py', env.REPO_NAME), format('{0}/Telegram/build/build_mac.py', env.REPO_NAME)) }}
-          restore-keys: ${{ runner.OS }}-release-libs-v1-
+          key: ${{ runner.OS }}-release-libs-v2-qt${{ env.QT_VERSION }}-${{ env.MACOS_TOOLCHAIN_KEY }}-${{ hashFiles(format('{0}/Telegram/build/prepare/**', env.REPO_NAME), format('{0}/Telegram/build/qt_version.py', env.REPO_NAME), format('{0}/Telegram/build/build_mac.py', env.REPO_NAME)) }}
+          restore-keys: ${{ runner.OS }}-release-libs-v2-qt${{ env.QT_VERSION }}-
 
       - name: Libraries.
         # No skip-release here, and that is the whole difference from mac.yml.
@@ -192,6 +218,10 @@ jobs:
         # rnnoise, tg_owt, breakpad, crashpad and tde2e build a Debug half
         # alone - a Release LuminaGram would have nothing to link against.
         # It roughly doubles this step.
+        #
+        # 7.5: the "rust" stage it runs installs the toolchain into
+        # ThirdParty/rust, which CMake later finds to build the widget
+        # helper's Rust library.
         run: |
           ./$REPO_NAME/Telegram/build/prepare/mac.sh silent
 
@@ -208,7 +238,31 @@ jobs:
         # are what else survives: '*/src/wallet_engine/*' keeps that whole
         # directory, as this step always has, and macos_toolchain.json is
         # prepare.py's record of which toolchain the tree was built for.
-        run: bash "$REPO_NAME/Telegram/build/prune_libraries.sh" Libraries local -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -name 'macos_toolchain.json' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/src/wallet_engine/*' -o -perm +111
+        #
+        # Two additions to mac.yml's call. tinyasr and tinylid are
+        # tdesktop_rust sources too since 7.5, and the script does not keep
+        # them while upstream's own release prune (canary.yml) does - so the
+        # last argument keeps them, minus their cargo target and .git trees.
+        # And upstream renamed the script to libraries_prune.sh right after
+        # 7.5.2 (0a11c809dc): either name is accepted, so the next sync
+        # cannot fail here, hours into the run and before the save below.
+        run: |
+          PRUNE="$REPO_NAME/Telegram/build/prune_libraries.sh"
+          [ -f "$PRUNE" ] || PRUNE="$REPO_NAME/Telegram/build/libraries_prune.sh"
+          bash "$PRUNE" Libraries local -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -name 'macos_toolchain.json' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/src/wallet_engine/*' -o -perm +111 -o '(' '(' -path './tinyasr/*' -o -path './tinylid/*' ')' ! -path '*/target/*' ! -path '*/.git/*' ')'
+
+      - name: Save Libraries cache.
+        # 7.5, from upstream's canary.yml: here, right after the prune and
+        # before the application build, instead of in the post step of a
+        # combined actions/cache, which only runs when the whole job
+        # succeeds. The path list must match "Libraries cache." exactly.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
 
       - name: Read the API credentials.
         run: |
@@ -349,6 +403,10 @@ jobs:
             echo "$BUNDLE_NAME/Contents/Helpers/TelegramWidgetHelper is missing."
             exit 1
           fi
+          # Upstream build.sh's CheckWidgetHelper: the helper's signature is
+          # valid and carries the hardened runtime flag and the entitlements
+          # its identity was taken with - fail here, not after the strip.
+          python3 "$GITHUB_WORKSPACE/$REPO_NAME/Telegram/build/sign_mac.py" --check "$RELEASE_PATH/$BUNDLE_NAME"
 
       - name: Report the size.
         if: env.ONLY_CACHE == 'false'
@@ -440,6 +498,9 @@ jobs:
           # lgpacker skips them, but silently doubling a file would be worse.
           zip -qry "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" "$BUNDLE_NAME"
           unzip -tq "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE"
+          # 7.5: the update package is built from this zip, so the widget
+          # helper has to be in it.
+          unzip -l "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" "$BUNDLE_NAME/Contents/Helpers/TelegramWidgetHelper"
           ls -la "$GITHUB_WORKSPACE/artifact"
 
       - uses: actions/upload-artifact@v7

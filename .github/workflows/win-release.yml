@@ -23,6 +23,13 @@ jobs:
     # A cold run has to build Release Qt on top of Debug Qt and may come close
     # to the six hour job limit. If it times out, run once with only_cache set
     # to fill the library cache, then run again to build and package.
+    #
+    # 7.5: the caches are restored and saved explicitly, as upstream's
+    # canary.yml does, and the save runs right after the libraries are
+    # pruned - before the application build. The combined actions/cache
+    # only saves in a post step that runs when the whole job succeeds, so a
+    # build that failed or timed out after the Libraries step used to throw
+    # hours of library work away with it.
     runs-on: windows-latest
 
     env:
@@ -204,6 +211,19 @@ jobs:
           echo "$SDK" >> CACHE_KEY.txt
           echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
 
+          # 7.5: the Qt cache is keyed on the Qt version (6.12.1 since
+          # upstream 7.5.0), so a newer Qt never restores the previous one's
+          # tree next to it - gigabytes of a stale Qt on a runner that is
+          # already short of disk. qt_version.py is what prepare.py and
+          # CMake both read it from.
+          QT_VERSION=$(sed -n "s/.*os\.environ\['QT'\] = '\([^']*\)'.*/\1/p" "$TBUILD/$REPO_NAME/Telegram/build/qt_version.py" | sort -u | paste -s -d + -)
+          if [ -z "$QT_VERSION" ]; then
+            echo "::error::Could not read the Qt version out of Telegram/build/qt_version.py."
+            exit 1
+          fi
+          echo "Qt $QT_VERSION"
+          echo "QT_VERSION=$QT_VERSION" >> $GITHUB_ENV
+
           echo "Configurate git for cherry-picks."
           git config --global user.email "you@example.com"
           git config --global user.name "Sample"
@@ -325,9 +345,10 @@ jobs:
 
       - name: ThirdParty cache.
         id: cache-third-party
-        # Shared with win.yml on purpose: msys64, jom, gyp and python are the
-        # same tools whichever configuration is being built.
-        uses: actions/cache@v6
+        # Shared with win.yml on purpose: msys64, jom, gyp, python and the
+        # Rust toolchain are the same tools whichever configuration is being
+        # built. 7.5: restore only, saved by "Save ThirdParty cache." below.
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
@@ -338,7 +359,9 @@ jobs:
         # A key of its own, never win.yml's. That cache holds libraries built
         # with skip-release, so it has no Release halves at all; restoring it
         # here would hand the linker a tree that only looks complete.
-        uses: actions/cache@v6
+        # 7.5: restore only, saved by "Save Libraries cache." below. The path
+        # list there has to stay identical to this one.
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.LibrariesPath }}\*
@@ -355,13 +378,19 @@ jobs:
         # the old restore-keys prefix would put that back next to the new
         # Qt 6 one - several gigabytes on a cold run that is already short of
         # disk, kept for nothing and then saved again with the new tree.
-        uses: actions/cache@v6
+        #
+        # 7.5: the same reasoning one version on. Upstream 7.5.0 moved from
+        # Qt 6.11.2 to 6.12.1, so the key now carries the exact Qt version
+        # (read in "First set up.") and a 6.11.2 tree can never come back
+        # next to the 6.12.1 one. Restore only, saved by "Save Qt cache."
+        # below with the same path list.
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.LibrariesPath }}\[qQ]t[_-]*
             ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
-          key: ${{ runner.OS }}-x64-qt6-release-${{ env.CACHE_KEY }}
-          restore-keys: ${{ runner.OS }}-x64-qt6-release-
+          key: ${{ runner.OS }}-x64-qt-${{ env.QT_VERSION }}-release-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-x64-qt-${{ env.QT_VERSION }}-release-
 
       - name: Libraries.
         # No skip-release here, and that is the whole difference from win.yml.
@@ -376,6 +405,14 @@ jobs:
         # its settings migration on. CARGO_INCREMENTAL=0 as in upstream's
         # win.yml: the Rust stages are built once, so incremental state is
         # only disk the runner does not have.
+        #
+        # 7.5: prepare.py no longer knows the "qt5" / "qt6" options at all
+        # (Qt 6 is the only Qt) and stops on an argument it does not know,
+        # so none may be added here. The Rust umbrella stage now also
+        # compiles tinyasr, tinylid, tmath and tmarkdown, and the toolchain
+        # it installs into ThirdParty\rust is the one CMake later finds to
+        # build TelegramWidgetHelper.exe - the runner's own Rust is removed
+        # in the first step.
         run: |
           set CARGO_INCREMENTAL=0
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
@@ -519,10 +556,54 @@ jobs:
         # fails to rebuild that stage. The arguments after the binding layout
         # are what else survives; '*/src/wallet_engine/*' keeps that whole
         # directory, as this step always has.
+        #
+        # Two additions to win.yml's call. tinyasr and tinylid are
+        # tdesktop_rust sources too since 7.5, and the script does not keep
+        # them while upstream's own release prune (canary.yml) does - so the
+        # last argument keeps them, minus their cargo target and .git trees.
+        # And upstream renamed the script to libraries_prune.sh right after
+        # 7.5.2 (0a11c809dc): either name is accepted, so the next sync
+        # cannot fail here, hours into the run and before the save below.
         run: |
           df -h /c
-          bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          PRUNE="$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh"
+          [ -f "$PRUNE" ] || PRUNE="$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh"
+          bash "$PRUNE" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' -o '(' '(' -path './tinyasr/*' -o -path './tinylid/*' ')' ! -path '*/target/*' ! -path '*/.git/*' ')'
           df -h /c
+
+      # 7.5, from upstream's canary.yml: saved here, right after the prune and
+      # before the application build, rather than in the post step of a
+      # combined actions/cache, which only runs when the whole job succeeds.
+      # A build that fails or hits the six hour limit from here on keeps the
+      # libraries it already paid for. Each path list must match its restore
+      # step above exactly, or the saved entry is one the restore never finds.
+      - name: Save ThirdParty cache.
+        if: steps.cache-third-party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ steps.cache-third-party.outputs.cache-primary-key }}
+
+      - name: Save Libraries cache.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\*
+            !${{ env.LibrariesPath }}\cache_keys
+            !${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\*
+            !${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Save Qt cache.
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ steps.cache-qt.outputs.cache-primary-key }}
 
       - name: LuminaGram build.
         if: env.ONLY_CACHE == 'false'

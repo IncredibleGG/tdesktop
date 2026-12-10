@@ -33,6 +33,18 @@ jobs:
     # application and may come close to the six hour job limit. If it times
     # out, run once with only_cache set to fill the image cache, then run
     # again to build and package.
+    #
+    # 7.5: the image cache is restored and saved explicitly, as upstream's
+    # canary.yml does, and the save runs right after the image is built -
+    # before the application build - so a run that fails or times out later
+    # no longer throws the image build away with it. Upstream 7.5's
+    # centos_env Dockerfile is a large change - the Rust toolchain moved
+    # into a stage of its own and now stays in the final image (CMake builds
+    # TelegramWidgetHelper's Rust library with it, CARGO_HOME pointing into
+    # the mounted checkout), tdesktop_rust also builds tinyasr, tinylid,
+    # tmath and tmarkdown, ada is gone and most libraries have new pins - so
+    # its hash, which is the cache key below, makes the first 7.5 run cold.
+    # Our expat upgrade and pyexpat check (8b4a492378) survived the merge.
     runs-on: ubuntu-latest
 
     env:
@@ -90,7 +102,10 @@ jobs:
         # The prefix also deliberately does not start with "Linux-libs-", which
         # is linux.yml's restore-keys prefix - otherwise the Debug workflow
         # would start restoring this cache on every push.
-        uses: actions/cache@v6
+        #
+        # 7.5: restore only - "Save Libraries cache." below saves it, with the
+        # same path list.
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ runner.temp }}/.buildx-cache
@@ -119,6 +134,23 @@ jobs:
         run: |
           rm -rf ${{ runner.temp }}/.buildx-cache
           mv ${{ runner.temp }}/.buildx-cache{-new,}
+
+      # 7.5, from upstream's canary.yml: saved here, right after the image is
+      # built, instead of in the post step of a combined actions/cache, which
+      # only runs when the whole job succeeds - a failed or timed-out
+      # application build used to discard the whole layer cache with it.
+      # As upstream notes, the .mount-cache saved here is the restored one,
+      # not this run's (the cache dance extracts only in its own post step):
+      # slightly stale dnf / cargo mounts only cost time when the Dockerfile
+      # changes, while the fresh layer cache carries the library builds.
+      - name: Save Libraries cache.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+            ${{ runner.temp }}/.mount-cache
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
 
       - name: Read the API credentials.
         run: |
@@ -362,6 +394,9 @@ jobs:
           zip -q "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" "$BINARY_NAME" Updater TelegramHelpers/TelegramWidgetHelper
           unzip -l "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE"
           unzip -tq "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE"
+          # 7.5: fail here rather than at publish time if the helper or its
+          # folder went missing from the zip.
+          unzip -l "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" TelegramHelpers/TelegramWidgetHelper > /dev/null
 
       - uses: actions/upload-artifact@v7
         name: Upload artifact.
