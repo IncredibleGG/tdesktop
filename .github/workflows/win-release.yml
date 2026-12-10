@@ -508,19 +508,20 @@ jobs:
 
       - name: Free up some disk space.
         shell: bash
-        # 7.3, from upstream's canary.yml: tdesktop_rust/out/src/wallet_engine
-        # holds the UniFFI-generated wallet_engine.cpp, which cmake/external/
-        # wallet_engine compiles into the app - a build input, not a leftover,
-        # and it matches none of the kept extensions, so without its own
-        # pattern this step deletes it and the app build fails. The tlottie and
-        # wallet-engine checkouts are kept too: they are the sources the
-        # tdesktop_rust stage compiles, so a restored tree that lost them can
-        # carry a valid stage key and still fail to rebuild that stage. Their
-        # cargo target trees are still dropped, and -empty skips them as well
-        # (an empty .rs file is a legal module).
+        # 7.5: upstream's own prune script, called exactly as win.yml calls it.
+        # It keeps the sources the tdesktop_rust stage rebuilds from - the
+        # tlottie, wallet-engine, tmath and tmarkdown checkouts, zero-byte .rs
+        # modules included, minus their cargo target trees - and the
+        # UniFFI-generated tdesktop_rust/out/src/wallet_engine/wallet_engine.cpp
+        # the app build compiles. A hand-written find here would have to learn
+        # every new checkout upstream adds (7.5 added tmath and tmarkdown), and
+        # a restored tree that lost one carries a valid stage key and still
+        # fails to rebuild that stage. The arguments after the binding layout
+        # are what else survives; '*/src/wallet_engine/*' keeps that whole
+        # directory, as this step always has.
         run: |
           df -h /c
-          find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' -o '(' '(' -path '*/tlottie/*' -o -path '*/wallet-engine/*' ')' ! -path '*/target/*' ')' ')' -type f ')' -o '(' -empty ! -path '*/tlottie/*' ! -path '*/wallet-engine/*' ')' ')' -delete
+          bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
           df -h /c
 
       - name: LuminaGram build.
@@ -567,6 +568,10 @@ jobs:
             echo d3dcompiler_47.dll not found - setup.iss and the portable zip both need it.
             exit /b 1
           )
+          if not exist "%RELEASE_PATH%\modules\%MODULES_ARCH%\TelegramWidgetHelper.exe" (
+            echo TelegramWidgetHelper.exe not found - setup.iss and the portable zip both need it.
+            exit /b 1
+          )
 
       - name: Build the installer.
         if: env.ONLY_CACHE == 'false'
@@ -589,9 +594,10 @@ jobs:
 
       - name: Build the portable package.
         if: env.ONLY_CACHE == 'false'
-        # build.bat:294-315 - the zip holds one folder named after the binary,
-        # containing the executable and the d3d compiler and nothing else.
-        # Updater.exe deliberately stays out of it, as it does upstream.
+        # build.bat:349-357 - the zip holds one folder named after the binary,
+        # containing the executable, the d3d compiler and (7.5) the widget
+        # helper. Updater.exe is added on top of what upstream ships; see the
+        # comment at its copy below.
         run: |
           set "PORTABLE_ROOT=%TBUILD%\%REPO_NAME%\out\portable"
           echo PORTABLE_ROOT=%PORTABLE_ROOT%>>%GITHUB_ENV%
@@ -604,7 +610,7 @@ jobs:
 
           rem Upstream leaves Updater.exe out of the portable folder and packs
           rem it into the update package straight from the release directory
-          rem instead (build.bat:224). We build the update package out of this
+          rem instead (build.bat:270). We build the update package out of this
           rem folder, so leaving it out here drops it from the package too -
           rem and a portable install has no Updater.exe of its own to fall back
           rem on, so the update downloads, unpacks, and then nothing happens.
@@ -612,6 +618,16 @@ jobs:
           if errorlevel 1 exit /b 1
 
           copy /Y "%RELEASE_PATH%\modules\%MODULES_ARCH%\d3d\d3dcompiler_47.dll" "%PORTABLE_ROOT%\%BINARY_NAME%\modules\%MODULES_ARCH%\d3d\"
+          if errorlevel 1 exit /b 1
+
+          rem 7.5's process-isolated bot widgets run in this helper, which the
+          rem client starts from the modules folder next to itself (build.bat:356
+          rem deploys it there). Upstream also packs it into the update package
+          rem (build.bat:270), and ours is built out of this folder, so without
+          rem it here every portable install and every auto-updated one would
+          rem be left without it. Copied as built: the client pins its
+          rem Authenticode digest, taken at build time.
+          copy /Y "%RELEASE_PATH%\modules\%MODULES_ARCH%\TelegramWidgetHelper.exe" "%PORTABLE_ROOT%\%BINARY_NAME%\modules\%MODULES_ARCH%\"
           if errorlevel 1 exit /b 1
 
           cd /d "%PORTABLE_ROOT%"

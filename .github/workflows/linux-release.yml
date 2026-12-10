@@ -281,15 +281,19 @@ jobs:
 
       - name: Check the build output.
         if: env.ONLY_CACHE == 'false'
-        # Both files, under their LuminaGram names - not Telegram. Updater is
-        # a separate binary on Linux and belongs in the package: without it the
-        # client keeps whatever Updater is already installed forever.
+        # The binary under its LuminaGram name - not Telegram - and Updater,
+        # a separate binary on Linux that belongs in the package: without it
+        # the client keeps whatever Updater is already installed forever.
+        # 7.5 adds TelegramHelpers/TelegramWidgetHelper, the process that runs
+        # bot widgets in isolation; the client starts it from that path next to
+        # itself and refuses one whose SHA-256 differs from the one this build
+        # recorded, so it is shipped exactly as built.
         run: |
           set -e
           RELEASE_PATH="$PWD/out/Release"
           echo "RELEASE_PATH=$RELEASE_PATH" >> $GITHUB_ENV
 
-          for file in "$BINARY_NAME" Updater; do
+          for file in "$BINARY_NAME" Updater TelegramHelpers/TelegramWidgetHelper; do
             if [ ! -f "$RELEASE_PATH/$file" ]; then
               echo "$file not found in $RELEASE_PATH."
               ls -la "$RELEASE_PATH" || true
@@ -308,14 +312,15 @@ jobs:
         # what matters is that there is no debug_info section to strip.
         run: |
           cd "$RELEASE_PATH"
-          ls -l "$BINARY_NAME" Updater
-          du -ch "$BINARY_NAME" Updater | tail -1
+          ls -l "$BINARY_NAME" Updater TelegramHelpers/TelegramWidgetHelper
+          du -ch "$BINARY_NAME" Updater TelegramHelpers/TelegramWidgetHelper | tail -1
           file "$BINARY_NAME" || true
           BYTES=$(stat -c %s "$BINARY_NAME")
           BYTES=$((BYTES + $(stat -c %s Updater)))
+          BYTES=$((BYTES + $(stat -c %s TelegramHelpers/TelegramWidgetHelper)))
           echo "unpacked size: ${BYTES} bytes"
           if [ "$BYTES" -ge 1073741824 ]; then
-            echo "::warning::the two binaries total ${BYTES} bytes - at or over the 1 GB limit UnpackUpdate() enforces, so this cannot be published as an update."
+            echo "::warning::the three binaries total ${BYTES} bytes - at or over the 1 GB limit UnpackUpdate() enforces, so this cannot be published as an update."
           fi
 
       - name: Strip the symbols.
@@ -323,6 +328,11 @@ jobs:
         # Same reasoning as the macOS job: the symbols are dead weight nobody
         # reads back, and here they are most of the download. This build stays
         # under the 1 GB update ceiling either way, so the win is bandwidth.
+        # TelegramHelpers/TelegramWidgetHelper is left alone on purpose: cmake
+        # already stripped it before taking the SHA-256 the client pins
+        # (telegram_widget_helper.cmake, "nothing may change the helper after
+        # its identity is taken"), so stripping it again here would make the
+        # client refuse it.
         run: |
           set -e
           cd "$RELEASE_PATH"
@@ -341,11 +351,15 @@ jobs:
         #
         # publish-desktop.sh expands one level of nested zip out of an artifact
         # before it looks for the binary, so this shape is what it expects.
+        # Paths are kept (no -j): the widget helper has to land in
+        # TelegramHelpers/ next to the binary, in this zip and in the update
+        # package publish-desktop.sh packs from everything beside the binary -
+        # upstream's package carries it at the same path (build.sh:301).
         run: |
           set -e
           cd "$RELEASE_PATH"
           mkdir -p "$GITHUB_WORKSPACE/artifact"
-          zip -qj "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" "$BINARY_NAME" Updater
+          zip -q "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE" "$BINARY_NAME" Updater TelegramHelpers/TelegramWidgetHelper
           unzip -l "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE"
           unzip -tq "$GITHUB_WORKSPACE/artifact/$LG_PACKAGE_FILE"
 

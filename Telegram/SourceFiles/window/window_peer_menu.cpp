@@ -1188,10 +1188,10 @@ void Filler::addTranslate() {
 			auto item = base::make_unique_q<Menu::ItemWithCheck>(
 				menu->menu(),
 				menu->menu()->st(),
-				Ui::CreateChild<QAction>(menu->menu().get()),
+				text,
+				nullptr,
 				nullptr,
 				nullptr);
-			item->action()->setText(text);
 			item->init(translating);
 			item->checkView()->checkedChanges(
 			) | rpl::on_next([=](bool checked) {

@@ -196,18 +196,19 @@ jobs:
           ./$REPO_NAME/Telegram/build/prepare/mac.sh silent
 
       - name: Free up some disk space.
-        # 7.3, from upstream's canary.yml: local/src/wallet_engine holds the
-        # UniFFI-generated wallet_engine.cpp, which cmake/external/
-        # wallet_engine compiles into the app - a build input, not a leftover,
-        # and it matches none of the kept extensions, so without its own
-        # pattern this step deletes it and the app build fails. The tlottie and
-        # wallet-engine checkouts are kept too: they are the sources the
-        # tdesktop_rust stage compiles, so a restored tree that lost them can
-        # carry a valid stage key and still fail to rebuild that stage. Their
-        # cargo target trees are still dropped, and -empty skips them as well
-        # (an empty .rs file is a legal module). macos_toolchain.json is
+        # 7.5: upstream's own prune script, called the way mac.yml calls it.
+        # It keeps the sources the tdesktop_rust stage rebuilds from - the
+        # tlottie, wallet-engine, tmath and tmarkdown checkouts, zero-byte .rs
+        # modules included, minus their cargo target trees - and the
+        # UniFFI-generated local/src/wallet_engine/wallet_engine.cpp the app
+        # build compiles. A hand-written find here would have to learn every
+        # new checkout upstream adds (7.5 added tmath and tmarkdown), and a
+        # restored tree that lost one carries a valid stage key and still
+        # fails to rebuild that stage. The arguments after the binding layout
+        # are what else survives: '*/src/wallet_engine/*' keeps that whole
+        # directory, as this step always has, and macos_toolchain.json is
         # prepare.py's record of which toolchain the tree was built for.
-        run: find Libraries '(' '(' ! '(' -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -name 'macos_toolchain.json' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/src/wallet_engine/*' -o '(' '(' -path '*/tlottie/*' -o -path '*/wallet-engine/*' ')' ! -path '*/target/*' ')' -o -perm +111 ')' -type f ')' -o '(' -empty ! -path '*/tlottie/*' ! -path '*/wallet-engine/*' ')' ')' -delete
+        run: bash "$REPO_NAME/Telegram/build/prune_libraries.sh" Libraries local -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -name 'macos_toolchain.json' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/src/wallet_engine/*' -o -perm +111
 
       - name: Read the API credentials.
         run: |
@@ -342,6 +343,12 @@ jobs:
           if [ ! -f "$RELEASE_PATH/$BUNDLE_NAME/Contents/Helpers/crashpad_handler" ]; then
             echo "::warning::crashpad_handler is missing from the bundle; crash reports will not be collected."
           fi
+          # 7.5: bot widgets run in this separate process; without it they do
+          # not open at all (build.sh:418 fails the build the same way).
+          if [ ! -f "$RELEASE_PATH/$BUNDLE_NAME/Contents/Helpers/TelegramWidgetHelper" ]; then
+            echo "$BUNDLE_NAME/Contents/Helpers/TelegramWidgetHelper is missing."
+            exit 1
+          fi
 
       - name: Report the size.
         if: env.ONLY_CACHE == 'false'
@@ -374,18 +381,40 @@ jobs:
         # strip invalidates the ad-hoc signature the linker applies, and an
         # arm64 binary with a broken signature is killed on launch rather than
         # merely warned about - so re-sign, and verify before shipping it.
+        #
+        # 7.5: Contents/Helpers/TelegramWidgetHelper is the one binary neither
+        # stripped nor re-signed here. cmake strips it and signs it - with its
+        # identifier, entitlements and hardened runtime - and only then records
+        # its CDHash in the app, which refuses any helper with another one
+        # (widget_helper_mac.mm, BuiltRequirement()). "codesign --deep" would
+        # re-sign it ad-hoc without any of that, so the bundle is signed by
+        # upstream's sign_mac.py instead: with the ad-hoc identity it signs
+        # every other nested binary, checks the helper's signature, entitlements
+        # and runtime flag, signs the bundle around it, and verifies the whole
+        # thing deep and strict. The helper's bytes are then compared with what
+        # the build produced, so a later change here cannot break it unnoticed.
         run: |
           set -e
           cd "$RELEASE_PATH"
+          HELPER="LuminaGram.app/Contents/Helpers/TelegramWidgetHelper"
+          helper_before=$(shasum -a 256 "$HELPER" | cut -d' ' -f1)
           before=$(du -sm LuminaGram.app | cut -f1)
           find LuminaGram.app -type f -perm +111 -print0 |
             while IFS= read -r -d '' binary; do
+              if [ "$binary" = "$HELPER" ]; then
+                continue
+              fi
               if file -b "$binary" | grep -q 'Mach-O'; then
                 strip -S -x "$binary" || true
               fi
             done
-          codesign --force --deep --sign - LuminaGram.app
-          codesign --verify --deep --strict LuminaGram.app
+          python3 "$GITHUB_WORKSPACE/$REPO_NAME/Telegram/build/sign_mac.py" --identity - LuminaGram.app
+          helper_after=$(shasum -a 256 "$HELPER" | cut -d' ' -f1)
+          if [ "$helper_before" != "$helper_after" ]; then
+            echo "TelegramWidgetHelper changed after the build - its CDHash no longer matches the one the app pins."
+            exit 1
+          fi
+          codesign -dvvv "$HELPER" 2>&1 | grep -E '^(Identifier=|CodeDirectory |CDHash=)' || true
           after=$(du -sm LuminaGram.app | cut -f1)
           echo "bundle ${before} MB -> ${after} MB"
           if [ "$after" -ge 1000 ]; then
