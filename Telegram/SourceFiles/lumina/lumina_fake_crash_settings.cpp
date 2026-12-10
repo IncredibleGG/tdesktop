@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lumina/lumina_fake_crash_settings.h"
 
 #include "base/openssl_help.h"
+#include "base/weak_ptr.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "lang/lang_keys.h"
@@ -15,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lumina/lumina_locale.h"
 #include "lumina/lumina_vault.h"
 #include "main/main_domain.h"
+#include "settings/sections/settings_local_passcode.h"
 #include "settings/settings_common.h"
 #include "storage/storage_domain.h"
 #include "ui/boxes/confirm_box.h"
@@ -166,13 +168,107 @@ void ConfirmLogoutMode(
 	}));
 }
 
+// The feature is on, but the lock screen - the one place every mode can be
+// typed - never appears: no passcode lock is set, or it was removed. Upstream
+// removes it by itself when the last account on this device logs out
+// (Main::Domain::removePasscodeIfEmpty()), a duress logout included, so this
+// is also the state the feature is left in after it did its job.
+[[nodiscard]] bool NeedsPasscodeLock() {
+	return FakeCrashEnabled() && !HasLocalPasscode();
+}
+
+// Without the lock screen a logout mode still works at an armed disguise
+// vault (DuressCodeEnteredAtVault()); Exit never does, it is a wrong code
+// there. So the warning has two wordings, and each says exactly where the
+// code works today.
+[[nodiscard]] bool WorksOnlyAtVault() {
+	return IsLogoutMode(CurrentDuressMode()) && VaultArmed();
+}
+
+// The same routing as the passcode row on the Privacy and Security page
+// (settings_privacy_security.cpp): a passcode that exists - one kept only for
+// the wallet, with the app lock off, included - is checked first and then
+// managed, where the app lock is switched on; otherwise one is created, which
+// turns the app lock on.
+void OpenPasscodeSettings(not_null<Window::SessionController*> controller) {
+	controller->showSettings(Core::App().domain().local().hasPasscode()
+		? ::Settings::LocalPasscodeCheckId()
+		: ::Settings::LocalPasscodeCreateId());
+}
+
+// A suggestion, never a gate: the code is already saved and the switch is
+// already on by the time this shows, and "Not now" - or closing the box any
+// other way - changes nothing. Shown only for something the user just did
+// (saving a code, switching the feature on with a code set) and only while
+// the code is armed, so switching the feature on before a code exists does
+// not ask twice: the standing row (AddNeedsPasscodeRow()) says it in the
+// meantime, and saving the code asks. It carries a button that fixes the
+// situation, as an alert that only informs should not exist (Apple HIG,
+// Alerts › Best practices); that button is the default, on the trailing side
+// (Alerts › Buttons).
+void SuggestPasscodeLock(not_null<Window::SessionController*> controller) {
+	if (!FakeCrashArmed() || HasLocalPasscode()) {
+		return;
+	}
+	const auto weak = base::make_weak(controller);
+	const auto text = Tr(WorksOnlyAtVault()
+		? u"LuminaDuressNeedsPasscodeVaultOnlyText"_q
+		: u"LuminaDuressNeedsPasscodeText"_q)
+		+ u"\n\n"_q
+		+ Tr(u"LuminaDuressNeedsPasscodeAfterLogoutNote"_q);
+	controller->show(Ui::MakeConfirmBox({
+		.text = text,
+		.confirmed = [=](Fn<void()> close) {
+			const auto strong = weak.get();
+			close();
+			if (strong) {
+				OpenPasscodeSettings(strong);
+			}
+		},
+		.confirmText = Tr(u"LuminaDuressSetPasscodeButton"_q),
+		.cancelText = Tr(u"LuminaDuressNotNowButton"_q),
+		.title = Tr(u"LuminaDuressNeedsPasscodeTitle"_q),
+	}));
+}
+
+// The standing form of the same suggestion, at the top of the block for as
+// long as the feature is on without a passcode lock - including after the
+// last account logged out and took the passcode lock with it. One tap opens
+// the passcode lock page; the paragraph under the block says why.
+void AddNeedsPasscodeRow(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller) {
+	const auto wrap = container->add(
+		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
+			container,
+			object_ptr<Ui::SettingsButton>(
+				container,
+				TrValue(u"LuminaDuressNeedsPasscodeTitle"_q),
+				st::settingsAttentionButton))
+	)->toggleOn(
+		rpl::single(
+			rpl::empty
+		) | rpl::then(
+			Changes()
+		) | rpl::map([] {
+			return NeedsPasscodeLock();
+		})
+	)->finishAnimating();
+	wrap->entity()->setClickedCallback([=] {
+		OpenPasscodeSettings(controller);
+	});
+}
+
 // The feature switch. On means Exit, the one mode that destroys nothing; off
 // forgets the mode (the code is kept), so a logout mode is always chosen
 // again, through its confirmation, after the feature was off - the same as on
 // Android, where "off" is one more value of the same preference. The guard on
 // toggledChanges() keeps every programmatic flip - a restored backup, a panic
-// wipe - from being written straight back into the store.
-void AddEnableRow(not_null<Ui::VerticalLayout*> container) {
+// wipe - from being written straight back into the store - and from
+// suggesting the passcode lock, which only follows the user's own switch.
+void AddEnableRow(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller) {
 	const auto button = container->add(object_ptr<Ui::SettingsButton>(
 		container,
 		TrValue(u"LuminaSecurityFakeCrashEnable"_q),
@@ -187,8 +283,11 @@ void AddEnableRow(not_null<Ui::VerticalLayout*> container) {
 	button->toggledChanges(
 	) | rpl::filter([](bool value) {
 		return (value != FakeCrashEnabled());
-	}) | rpl::on_next([](bool value) {
+	}) | rpl::on_next([=](bool value) {
 		SetFakeCrashEnabled(value);
+		if (value) {
+			SuggestPasscodeLock(controller);
+		}
 	}, button->lifetime());
 }
 
@@ -207,7 +306,9 @@ void AddValueRow(
 	)->setClickedCallback(std::move(activate));
 }
 
-void EditCodeBox(not_null<Ui::GenericBox*> box) {
+void EditCodeBox(
+		not_null<Ui::GenericBox*> box,
+		not_null<Window::SessionController*> controller) {
 	box->setTitle(TrValue(u"LuminaSecurityFakeCrashCodeDialogTitle"_q));
 
 	// Shown in the clear, deliberately, and unlike Android - which masks the
@@ -264,6 +365,13 @@ void EditCodeBox(not_null<Ui::GenericBox*> box) {
 			}
 			SetFakeCrashCode(entered);
 			box->closeBox();
+
+			// Saved first, whatever the answer: the suggestion follows the
+			// box rather than standing in front of the save. An empty code
+			// clears it, and there is nothing to suggest for that.
+			if (!entered.isEmpty()) {
+				SuggestPasscodeLock(controller);
+			}
 		});
 	};
 	field->submits() | rpl::on_next(submit, field->lifetime());
@@ -372,12 +480,15 @@ void AddModeRows(
 	if (enabled && FakeCrashCode().isEmpty()) {
 		lines.append(Tr(u"LuminaSecurityFakeCrashNoCodeInfo"_q));
 	}
-	// Nowhere to type the code: no lock screen, and - for a logout mode,
-	// which the vault also accepts - no vault either.
-	if (enabled
-		&& !HasLocalPasscode()
-		&& !(IsLogoutMode(mode) && VaultArmed())) {
-		lines.append(Tr(u"LuminaSecurityFakeCrashNoPasscodeInfo"_q));
+	// No lock screen. Either nowhere to type the code at all, or - for a
+	// logout mode, which the vault also accepts - only the vault. Said with
+	// the standing row at the top of the block (AddNeedsPasscodeRow()), and
+	// with why the passcode lock may be gone although it was set once.
+	if (NeedsPasscodeLock()) {
+		lines.append(Tr(WorksOnlyAtVault()
+			? u"LuminaDuressNeedsPasscodeVaultOnlyText"_q
+			: u"LuminaSecurityFakeCrashNoPasscodeInfo"_q));
+		lines.append(Tr(u"LuminaDuressNeedsPasscodeAfterLogoutNote"_q));
 	}
 	if (FakeCrashArmed() && codeIsPasscode) {
 		// This page refuses a duress code equal to the passcode, and the
@@ -402,7 +513,7 @@ void AddFakeCrashRows(
 	Ui::AddSubsectionTitle(
 		container,
 		TrValue(u"LuminaSecurityFakeCrashHeader"_q));
-	AddEnableRow(container);
+	AddEnableRow(container, controller);
 
 	// Built once and toggled reactively, like the provider blocks on the
 	// translation page: switching the toggle never rebuilds the block and
@@ -420,6 +531,7 @@ void AddFakeCrashRows(
 			return FakeCrashEnabled();
 		})
 	)->finishAnimating()->entity();
+	AddNeedsPasscodeRow(codeBlock, controller);
 	AddValueRow(
 		codeBlock,
 		TrValue(u"LuminaSecurityFakeCrashCode"_q),
@@ -428,7 +540,7 @@ void AddFakeCrashRows(
 				? u"LuminaSecurityFakeCrashCodeNotSet"_q
 				: u"LuminaSecurityFakeCrashCodeSet"_q);
 		},
-		[=] { controller->show(Box(EditCodeBox)); });
+		[=] { controller->show(Box(EditCodeBox, controller)); });
 	AddModeRows(codeBlock, controller);
 
 	// The clash warning needs a passcode derivation, which since 7.3 runs on

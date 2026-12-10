@@ -142,6 +142,19 @@ struct Run {
 //
 // Guarded pointers, because hiding one top-level widget can destroy another
 // (a menu or tooltip owned by the window) while the list is being walked.
+//
+// Kept off the screen, not only hidden - every top-level widget, the ones
+// that were never shown included. Hiding alone does not survive what upstream
+// does when the app is opened again while the logout runs: a second launch
+// sends "show" to this process (Core::Sandbox::execExternal()), and on macOS
+// a click on the Dock icon reopens the app (applicationShouldHandleReopen in
+// platform/mac/specific_mac_p.mm); both make the primary window visible
+// again through MainWindow::activate(). After a decoy closed with a duress
+// logout pending that window was never shown at all and may still hold the
+// account being logged out - so for those few seconds a second launch would
+// walk straight past the disguise vault. With Qt::WA_DontShowOnScreen such a
+// show never reaches the screen. Never cleared: the process ends right after
+// the logout, and nothing of it is meant to be seen again.
 void HideAllWindows() {
 	QGuiApplication::setQuitOnLastWindowClosed(false);
 	auto widgets = std::vector<QPointer<QWidget>>();
@@ -151,6 +164,9 @@ void HideAllWindows() {
 	for (const auto &widget : widgets) {
 		if (widget && widget->isVisible()) {
 			widget->hide();
+		}
+		if (widget) {
+			widget->setAttribute(Qt::WA_DontShowOnScreen, true);
 		}
 	}
 }
