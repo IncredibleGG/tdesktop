@@ -1,3 +1,17 @@
+7.5.0 (11.12.26)
+
+- Security: built with FFmpeg 8.1.4. It carries the FFmpeg fix for crafted
+  voice messages that could run code on a computer when played (fixed in
+  FFmpeg 8.1.2).
+- Security: on macOS, LuminaGram now refuses a single-instance connection
+  from another user's process, and tg://resolve links can no longer switch
+  the active account. The tg:// link escaping fix from 7.3.3 stays in place.
+- Based on Telegram Desktop 7.5.2: News, Dictation, staking from the Money
+  section, posting stories, music in stories, a call volume slider, process
+  isolated bot widgets, Qt 6.12, and many crash fixes.
+- LuminaGram's own features (free voice-to-text, link safety, translation,
+  ad folding and the rest) are carried over to the 7.5 code base.
+
 7.5.2 (08.12.26)
 
 - Choose News channels by folders and hide channels from For You.
