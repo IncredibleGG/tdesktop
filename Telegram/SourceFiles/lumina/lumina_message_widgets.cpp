@@ -101,7 +101,7 @@ public:
 
 	QSize countOptimalSize() override;
 	QSize countCurrentSize(int newWidth) override;
-	void draw(Painter &p, const PaintContext &context) const override;
+	void draw(QPainter &p, const PaintContext &context) const override;
 	TextState textState(QPoint point, StateRequest request) const override;
 
 	[[nodiscard]] bool toggleSelectionByHandlerClick(
@@ -158,7 +158,7 @@ QSize WidgetOff::countCurrentSize(int newWidth) {
 	return { newWidth, topSkip() + height + bottomSkip() };
 }
 
-void WidgetOff::draw(Painter &p, const PaintContext &context) const {
+void WidgetOff::draw(QPainter &p, const PaintContext &context) const {
 	_card.paintInBubble(p, context, cardRect(), _ripple.get());
 }
 

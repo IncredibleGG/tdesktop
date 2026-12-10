@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QString>
 
 #include <optional>
+#include <span>
 
 namespace Core::Updates {
 
@@ -25,7 +26,7 @@ struct VerifiedUpdate;
 // hash have exactly this layout (see UnpackUpdateV1() in update_checker.cpp).
 // DecompressUpdatePayload() checks the v2 payload cap and then calls this.
 [[nodiscard]] std::optional<QByteArray> DecompressPayloadBytes(
-	const QByteArray &payload,
+	std::span<const char> payload,
 	QString *error = nullptr);
 
 // Extraction requires a fresh caller-controlled directory.

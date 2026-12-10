@@ -119,7 +119,7 @@ std::optional<QByteArray> DecompressUpdatePayload(
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
 	// LuminaGram: the parsing itself moved to DecompressPayloadBytes(), which
 	// our v1 packages share; only the v2 payload cap stays here.
-	const auto &payload = verified.envelope.payload;
+	const auto payload = verified.envelope.payload();
 	if (payload.size() > kMaxPayloadSize) {
 		SetError(error, "Bad compressed payload size.");
 		return std::nullopt;
@@ -132,7 +132,7 @@ std::optional<QByteArray> DecompressUpdatePayload(
 }
 
 std::optional<QByteArray> DecompressPayloadBytes(
-		const QByteArray &payload,
+		std::span<const char> payload,
 		QString *error) {
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
 #if defined Q_OS_WIN && !defined TDESKTOP_USE_PACKAGED
@@ -145,7 +145,7 @@ std::optional<QByteArray> DecompressPayloadBytes(
 		SetError(error, "Bad compressed payload size.");
 		return std::nullopt;
 	}
-	const auto data = payload.constData();
+	const auto data = payload.data();
 	const auto compressedSize = size_t(payload.size() - kHeaderSize);
 	auto originalSize = qint32(0);
 	memcpy(&originalSize, data + kPropsSize, sizeof(originalSize));

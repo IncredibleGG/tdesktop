@@ -6,10 +6,9 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/translate_box.h"
-#include "boxes/translate_box_content.h"
-#include "lang/translate_provider.h"
 
 #include "base/weak_ptr.h"
+#include "boxes/translate_box_content.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
@@ -26,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
+#include "lang/translate_provider.h"
+#include "lang/translate_target.h"
 #include "lumina/lumina_locale.h"
 #include "lumina/lumina_translate_providers.h"
 #include "lumina/lumina_translate_readlang.h"
@@ -36,7 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/sender.h"
 #include "spellcheck/platform/platform_language.h"
 #include "ui/boxes/choose_language_box.h"
-#include "ui/effects/loading_element.h"
+#include "ui/effects/skeleton_rows.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/labels.h"
@@ -363,7 +364,7 @@ bool ShowRichArticlePage(
 	constexpr auto kMaxLines = 3;
 	const auto loading = box->addRow(object_ptr<SlideWrap<RpWidget>>(
 		box,
-		CreateLoadingTextWidget(
+		Ui::Skeleton::CreateTextWidget(
 			box,
 			st::aboutLabel.style,
 			kMaxLines,
@@ -600,6 +601,9 @@ object_ptr<BoxContent> EditSkipTranslationLanguages() {
 	};
 	auto result = Box(ChooseLanguageBox, std::move(title), [=](
 			std::vector<LanguageId> &&list) {
+		if (list.empty()) {
+			return;
+		}
 		Core::App().settings().setSkipTranslationLanguages(
 			std::move(list));
 		Core::App().saveSettingsDelayed();
@@ -642,6 +646,22 @@ object_ptr<BoxContent> ChooseTranslateToBox(
 	}, selected, false, nullptr);
 }
 
+LanguageId DefaultTranslateTo(LanguageId offeredFrom) {
+	const auto current = LanguageId{
+		QLocale(Lang::LanguageIdOrDefault(Lang::Id())).language()
+	};
+	if (current
+		&& (current != offeredFrom)
+		&& HasTranslationTargetCode(current)) {
+		return current;
+	}
+	const auto english = LanguageId{ QLocale::English };
+	if (english != offeredFrom) {
+		return english;
+	}
+	return LanguageId{ QLocale::Spanish };
+}
+
 LanguageId ChooseTranslateTo(not_null<History*> history) {
 	const auto &settings = Core::App().settings();
 	return ChooseTranslateTo(
@@ -682,7 +702,11 @@ LanguageId ChooseTranslateTo(
 		LanguageId savedTo,
 		const std::vector<LanguageId> &skip) {
 	const auto to = Lumina::ReadLanguageOr(savedTo);
-	return (offeredFrom != to) ? to : skip.front();
+	if (offeredFrom != to) {
+		return to;
+	}
+	const auto i = ranges::find_if(skip, HasTranslationTargetCode);
+	return (i != end(skip)) ? *i : DefaultTranslateTo(offeredFrom);
 }
 
 } // namespace Ui

@@ -573,7 +573,7 @@ int DualLanguageHeight(not_null<const Element*> view) {
 }
 
 void PaintDualLanguage(
-		Painter &p,
+		QPainter &p,
 		not_null<const Element*> view,
 		const Ui::ChatPaintContext &context,
 		int x,
@@ -703,7 +703,7 @@ std::shared_ptr<ClickHandler> OriginalFoldExpandHandler(
 }
 
 void PaintOriginalFoldAffordance(
-		Painter &p,
+		QPainter &p,
 		not_null<const Element*> view,
 		const Ui::ChatPaintContext &context,
 		int x,

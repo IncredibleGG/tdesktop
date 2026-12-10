@@ -458,7 +458,7 @@ void PreviewBar::noteForSendPath(
 }
 
 void PreviewBar::paint() {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 	p.fillRect(rect(), st::historyComposeAreaBg);
 
 	const auto &icon = st::historyTranslateIcon;
@@ -491,7 +491,8 @@ void PreviewBar::paint() {
 
 	p.setPen(st::historyComposeAreaFg);
 	p.setFont(originalFont);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left,
 		top,
 		width(),
@@ -503,7 +504,8 @@ void PreviewBar::paint() {
 		? st::windowActiveTextFg
 		: st::historyComposeAreaFgService);
 	p.setFont(translationFont);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left,
 		top + originalFont->height,
 		width(),

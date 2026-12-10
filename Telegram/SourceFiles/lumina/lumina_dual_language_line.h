@@ -13,7 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <memory>
 
 class HistoryItem;
-class Painter;
+class QPainter;
 class ClickHandler;
 
 namespace Ui {
@@ -136,7 +136,7 @@ int DualLanguageResizeToWidth(
 // Paints the sub-line. (x, y) is the top-left of the reserved block, so the
 // top skip is applied here and not by the caller.
 void PaintDualLanguage(
-	Painter &p,
+	QPainter &p,
 	not_null<const HistoryView::Element*> view,
 	const Ui::ChatPaintContext &context,
 	int x,
@@ -198,7 +198,7 @@ void ClearOriginalFold(not_null<const HistoryView::Element*> view);
 // message's link colour). (x, y) is its top-left; it is
 // OriginalFoldAffordanceHeight() tall and `w` wide.
 void PaintOriginalFoldAffordance(
-	Painter &p,
+	QPainter &p,
 	not_null<const HistoryView::Element*> view,
 	const Ui::ChatPaintContext &context,
 	int x,

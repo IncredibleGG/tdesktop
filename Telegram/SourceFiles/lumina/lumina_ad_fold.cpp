@@ -156,7 +156,7 @@ public:
 	int marginTop() const override;
 	int marginBottom() const override;
 	bool isHidden() const override;
-	void draw(Painter &p, const PaintContext &context) const override;
+	void draw(QPainter &p, PaintContext context) const override;
 	PointState pointState(QPoint point) const override;
 	TextState textState(
 		QPoint point,
@@ -173,7 +173,7 @@ public:
 	void animateReaction(Ui::ReactionFlyAnimationArgs &&args) override;
 
 private:
-	[[nodiscard]] QRect countGeometry() const;
+	[[nodiscard]] QRect countGeometry() const override;
 	[[nodiscard]] QRect bubbleGeometry(QRect g) const;
 	void refreshLabel();
 
@@ -538,7 +538,7 @@ QSize FoldRow::performCountCurrentSize(int newWidth) {
 	};
 }
 
-void FoldRow::draw(Painter &p, const PaintContext &context) const {
+void FoldRow::draw(QPainter &p, PaintContext context) const {
 	const auto g = countGeometry();
 	if (g.width() < 1) {
 		return;
