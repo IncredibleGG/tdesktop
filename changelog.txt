@@ -6,6 +6,10 @@
 - Security: on macOS, LuminaGram now refuses a single-instance connection
   from another user's process, and tg://resolve links can no longer switch
   the active account. The tg:// link escaping fix from 7.3.3 stays in place.
+- Duress code: LuminaGram now warns when no local passcode lock is turned
+  on (the duress code is typed on the passcode lock screen, so without one
+  it has nowhere to work) and offers a button to set one up. While a
+  duress logout is finishing, reopening the app no longer shows the window.
 - Based on Telegram Desktop 7.5.2: News, Dictation, staking from the Money
   section, posting stories, music in stories, a call volume slider, process
   isolated bot widgets, Qt 6.12, and many crash fixes.
