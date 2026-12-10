@@ -52,8 +52,53 @@ if (NOT APPLE)
     # cmake_minimum_required) so the pinned upstream builds unmodified.
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 
+    # CMake 4.5 added the "non-target-directive" diagnostic, a child of the
+    # author (dev) category, for directory-scope commands such as
+    # add_compile_definitions. tdesktop configures with -Werror=dev
+    # (cmake/run_cmake.py), so every one of whisper.cpp's directory-scope calls
+    # becomes a configure error, and -Wno-error=non-target-directive on the
+    # command line cannot help because run_cmake.py puts -Werror=dev after it.
+    # For the vendored tree only, send these commands straight to the directory
+    # properties they write anyway: the same compile and link lines, without
+    # the diagnostic. Everywhere else the built-in commands run as before.
+    # (link_libraries is left alone: whisper.cpp only calls it for sanitizer
+    # builds, which are off.)
+    get_property(lumina_whisper_shims GLOBAL PROPERTY LUMINA_WHISPER_SHIMS)
+    if (NOT lumina_whisper_shims)
+        set_property(GLOBAL PROPERTY LUMINA_WHISPER_SHIMS ON)
+        function(add_compile_definitions)
+            if (LUMINA_WHISPER_SCOPE)
+                if (ARGC GREATER 0)
+                    set_property(DIRECTORY APPEND PROPERTY COMPILE_DEFINITIONS "${ARGN}")
+                endif()
+            else()
+                _add_compile_definitions(${ARGN})
+            endif()
+        endfunction()
+        function(add_compile_options)
+            if (LUMINA_WHISPER_SCOPE)
+                if (ARGC GREATER 0)
+                    set_property(DIRECTORY APPEND PROPERTY COMPILE_OPTIONS "${ARGN}")
+                endif()
+            else()
+                _add_compile_options(${ARGN})
+            endif()
+        endfunction()
+        function(add_link_options)
+            if (LUMINA_WHISPER_SCOPE)
+                if (ARGC GREATER 0)
+                    set_property(DIRECTORY APPEND PROPERTY LINK_OPTIONS "${ARGN}")
+                endif()
+            else()
+                _add_link_options(${ARGN})
+            endif()
+        endfunction()
+    endif()
+
+    set(LUMINA_WHISPER_SCOPE ON)
     add_subdirectory(
         ${whisper_loc}
         ${CMAKE_BINARY_DIR}/whisper.cpp
         EXCLUDE_FROM_ALL)
+    unset(LUMINA_WHISPER_SCOPE)
 endif()
