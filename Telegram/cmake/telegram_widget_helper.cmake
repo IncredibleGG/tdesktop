@@ -198,7 +198,12 @@ else()
     if (DESKTOP_APP_USE_PACKAGED)
         include(GNUInstallDirs)
         set(widget_helper_destination "${CMAKE_INSTALL_BINDIR}/TelegramHelpers")
-        if (NOT DESKTOP_APP_SPECIAL_TARGET)
+        # LuminaGram: the Linux release is a self-contained folder (binary,
+        # Updater, TelegramHelpers/), the layout upstream gets from its
+        # DESKTOP_APP_SPECIAL_TARGET=linux build. LUMINA_PORTABLE_WIDGET_HELPER
+        # (set by linux-release.yml) keeps the helper there and pinned, without
+        # the rest of what a special target turns on (-Werror and friends).
+        if (NOT DESKTOP_APP_SPECIAL_TARGET AND NOT LUMINA_PORTABLE_WIDGET_HELPER)
             file(RELATIVE_PATH widget_helper_folder
                 "${CMAKE_INSTALL_FULL_BINDIR}"
                 "${CMAKE_INSTALL_FULL_LIBEXECDIR}/TelegramDesktop")

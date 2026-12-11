@@ -287,7 +287,8 @@ jobs:
           -D CMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fpch-preprocess" \
           $TDESKTOP_BUILD_API \
           -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
-          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF \
+          -D LUMINA_PORTABLE_WIDGET_HELPER=ON
 
       - name: Count ccache misses.
         id: ccache-stats
