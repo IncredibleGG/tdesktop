@@ -1,3 +1,18 @@
+7.5.3 (11.12.26)
+
+- Security: brings in the fixes of Telegram Desktop 7.5.3. Media: FFmpeg
+  fixes for crafted HEVC, H.264 and MP4 files (IAMF audio support is
+  dropped), Qt fixes for crafted text and SVG, Opus and VP8 decoder fixes.
+  Images are decoded only from known formats and SVG files are no longer
+  previewed in chats.
+- Security: a file whose extension contains spaces is treated as having
+  none when opened, and launch warnings are skipped only in verified
+  broadcast channels.
+- Privacy: time sync no longer goes around an enabled SOCKS5 or HTTP proxy,
+  self-destructing videos stay out of the media cache, and Mini Apps get
+  write access only when you allow it.
+- Fixed two crashes in media playback and other fixes from 7.5.3.
+
 7.5.0 (11.12.26)
 
 - Security: built with FFmpeg 8.1.4. It carries the FFmpeg fix for crafted
